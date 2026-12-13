@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>日本語瞬印｜開啟列印</title><style>body{font:17px -apple-system,BlinkMacSystemFont,sans-serif;background:#f5f5f7;color:#171717;margin:0;padding:24px}main{max-width:480px;margin:auto}section{background:white;border-radius:18px;padding:20px;margin:16px 0}button,a.button{display:block;width:100%;box-sizing:border-box;background:#222;color:white;border:0;border-radius:12px;padding:16px;text-align:center;font:inherit;text-decoration:none;margin:12px 0}button.secondary{background:#e8e8ed;color:#222}p{line-height:1.6}#sample{font-size:26px;overflow-wrap:anywhere;text-align:center;line-height:2.2}ruby rt{font-size:.5em}small{color:#666}textarea{box-sizing:border-box;width:100%;font:14px monospace}</style></head><body><main><h1>日本語瞬印</h1><section><div id="sample"></div><p id="status" role="status"></p><a id="open" class="button">在 Bluefy 開啟標籤</a><button class="secondary" id="copy">複製列印網址</button><textarea id="url" readonly rows="3" hidden></textarea><small>先確認目前裝入的紙張尺寸。首次開啟仍須連接印表機，並按列印；此頁不會自動出紙。</small></section></main><script>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>日本語瞬印｜開啟列印</title><style>body{font:17px -apple-system,BlinkMacSystemFont,sans-serif;background:#f5f5f7;color:#171717;margin:0;padding:24px}main{max-width:480px;margin:auto}section{background:white;border-radius:18px;padding:20px;margin:16px 0}button,a.button{display:block;width:100%;box-sizing:border-box;background:#222;color:white;border:0;border-radius:12px;padding:16px;text-align:center;font:inherit;text-decoration:none;margin:12px 0}button.secondary{background:#e8e8ed;color:#222}p{line-height:1.6}#sample{font-size:26px;overflow-wrap:anywhere;text-align:center;line-height:2.2}ruby rt{font-size:.5em}small{color:#666}textarea{box-sizing:border-box;width:100%;font:14px monospace}</style></head><body><main><h1>日本語瞬印</h1><section><div id="sample"></div><p id="status" role="status"></p><a id="open" class="button">在 Bluefy 開啟標籤</a><button class="secondary" id="copy">複製列印網址</button><textarea id="url" readonly rows="3" hidden></textarea><small>請保留原本已連線的 Bluefy 分頁。新版會嘗試把標籤轉送給它；只有你在原分頁勾選直接列印時才會自動出紙。</small></section></main><script>
 'use strict';
 const $=id=>document.getElementById(id);
 const params=new URLSearchParams(location.hash.slice(1));
@@ -10,6 +10,7 @@ const target=new URL('./',location.href);
 const out=new URLSearchParams();
 if(valid)out.set('text',raw);
 if(size==='30'||size==='50')out.set('size',size);
+if(valid){out.set('relay','1');out.set('job',crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));}
 target.hash=out.toString();
 const deep='bluefy://open?url='+encodeURIComponent(target.href);
 $('open').href=deep;
