@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>日本語瞬印</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f5f5f7;color:#171717;font:17px -apple-system,BlinkMacSystemFont,sans-serif}main{max-width:540px;margin:auto;padding:24px 18px}h1{font-size:27px;margin:0 0 8px}p{line-height:1.5;color:#555;font-size:14px}button,select,textarea,input{font:inherit;border:1px solid #d2d2d7;border-radius:12px;padding:12px;background:white;color:#171717}button{cursor:pointer}button:disabled{opacity:.4}button.primary{background:#222;color:white;border:0;font-weight:600;width:100%;padding:18px}textarea,input{width:100%;margin:8px 0}textarea{resize:vertical}section{background:white;padding:16px;border-radius:18px;margin:16px 0}canvas{width:100%;height:auto;image-rendering:pixelated;display:block;margin:10px auto;border:1px solid #ddd;background:white}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1}#status{font-size:14px;overflow-wrap:anywhere}pre{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}label{font-size:14px;color:#666}summary{font-size:14px;cursor:pointer}small{color:#666;display:block;line-height:1.5}</style>
-<main><h1>日本語瞬印 <small style="display:inline;font-size:12px">v0.3</small></h1><p id="status" role="status">未連線</p><div class="row"><button id="connect">連接 D110_M</button><button id="disconnect" disabled>中斷</button></div>
-<section><label style="display:flex;align-items:center;gap:8px"><input id="autoRelay" type="checkbox" style="width:auto;margin:0"> 收到 ChatGPT 標籤時直接列印（本分頁）</label><small id="relayStatus" role="status">保留已連線分頁；跨分頁轉送為測試功能，預設不自動出紙。</small></section><section><label for="size">目前裝入的標籤紙</label><select id="size" style="width:100%;margin-top:8px"><option value="30">12 × 30 mm</option><option value="50">15 × 50 mm（印字高 12 mm）</option></select><label for="text">日文（可貼上 AI 產生的格式）</label><textarea id="text" rows="2">**歯[は]**を**磨[みが]**く</textarea><small>漢字[振假名]；**重點** 加粗。可直接貼日文，無需排版。</small><canvas id="preview" width="240" height="96"></canvas><small id="note"></small><button class="primary" id="print" disabled>列印一張</button></section>
+<main><h1>日本語瞬印 <small style="display:inline;font-size:12px">v0.4</small></h1><p id="status" role="status">未連線</p><div class="row"><button id="connect">連接 D110_M</button><button id="disconnect" disabled>中斷</button></div>
+<section><button class="primary" id="clipPrint" disabled>貼上 ChatGPT 標籤並列印</button><small id="clipStatus" role="status">在 ChatGPT 按複製標籤，切回本分頁，再按上方按鈕。不必開新分頁。</small><textarea id="clipFallback" rows="2" placeholder="長按這裡貼上標籤資料，貼上後直接列印" hidden></textarea></section><section><label style="display:flex;align-items:center;gap:8px"><input id="autoRelay" type="checkbox" style="width:auto;margin:0"> 收到 ChatGPT 標籤時直接列印（本分頁）</label><small id="relayStatus" role="status">保留已連線分頁；跨分頁轉送為測試功能，預設不自動出紙。</small></section><section><label for="size">目前裝入的標籤紙</label><select id="size" style="width:100%;margin-top:8px"><option value="30">12 × 30 mm</option><option value="50">15 × 50 mm（印字高 12 mm）</option></select><label for="text">日文（可貼上 AI 產生的格式）</label><textarea id="text" rows="2">**歯[は]**を**磨[みが]**く</textarea><small>漢字[振假名]；**重點** 加粗。可直接貼日文，無需排版。</small><canvas id="preview" width="240" height="96"></canvas><small id="note"></small><button class="primary" id="print" disabled>列印一張</button></section>
 <section><label for="zh">中文快速測試（內建少量詞彙，非 AI）</label><input id="zh" placeholder="刷牙、洗臉、穿褲子…"><button id="lookup">轉換</button><small id="lookupstatus"></small></section><details><summary>進階設定／診斷</summary><p>列印協定 <select id="task"><option value="auto">自動偵測</option><option>D110M_V4</option><option>D110</option></select></p><p>方向 <select id="direction"><option value="left">left</option><option value="right">right</option></select></p><pre id="log"></pre><small>程式庫：NiimBlueLib 0.49.0（MIT）。不會上傳詞彙，首次需網路載入程式庫。</small></details></main>
 <script src="https://cdn.jsdelivr.net/npm/@mmote/niimbluelib@0.49.0/dist/umd/niimbluelib.min.js"></script>
 <script>
@@ -11,7 +11,7 @@ const service='e7810a71-73ae-499d-8c15-faa9aef0c3f2';
 const lib=()=>window.niimbluelib;
 function log(s){$('log').textContent+=String(s)+'\n';$('log').scrollTop=$('log').scrollHeight;}
 function state(s){$('status').textContent=s;log(s);}
-function sync(){$('connect').disabled=busy||ready;$('disconnect').disabled=busy||!device;$('print').disabled=busy||!ready||!valid;$('size').disabled=busy;$('text').disabled=busy;}
+function sync(){$('connect').disabled=busy||ready;$('disconnect').disabled=busy||!device;$('print').disabled=busy||!ready||!valid;$('size').disabled=busy;$('text').disabled=busy;clipSync();}
 const font='"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif';
 function parse(s){let out=[],bold=false;for(let i=0;i<s.length;){if(s.slice(i,i+2)==='**'){bold=!bold;i+=2;continue;}if(s[i]==='\n'){out.push({br:true});i++;continue;}let m=s.slice(i).match(/^([\u3400-\u9fff々〆ヶ]+)\[([^\]\n]+)\]/u);if(m){out.push({t:m[1],r:m[2],b:bold});i+=m[0].length;continue;}let ch=String.fromCodePoint(s.codePointAt(i));out.push({t:ch,r:'',b:bold});i+=ch.length;}return out;}
 function width(t,f,b){ctx.font=`${b?700:400} ${f}px ${font}`;return ctx.measureText(t).width;}
@@ -25,6 +25,38 @@ $('connect').onclick=connect;$('disconnect').onclick=async()=>{busy=true;sync();
 $('print').onclick=async()=>{if(!ready||busy||!valid)return;busy=true;sync();let task;try{let name=$('task').value==='auto'?client.getPrintTaskType():$('task').value;if(!name)throw Error('未辨識列印協定。進階設定可選 D110M_V4，僅適用 protocol 4。');const L=lib(),color=L.PageColorType.SingleColor;let encoded=L.ImageEncoder.encodeCanvas(cv,color,$('direction').value);task=client.protocol.newPrintTask(name,{totalPages:1,statusPollIntervalMs:100,statusTimeoutMs:12000,pageColor:color,density:3});state('傳送一張標籤…');await task.printInit();await task.printPage(encoded,1);await task.waitForPageFinished();await task.waitForFinished();state('印表機回報完成');}catch(e){state('列印未確認：'+(e.message||e)+'。請先查看是否已出紙，避免重印。');}finally{if(task){try{await task.printEnd()}catch(e){log('結束列印：'+e)}}busy=false;sync()}};
 const dict={'刷牙':'**歯[は]**を**磨[みが]**く','洗臉':'**顔[かお]**を**洗[あら]**う','穿褲子':'ズボンを**履[は]**く','戴眼鏡':'メガネをかける','吹頭髮':'**髪[かみ]**を**乾[かわ]**かす','穿衣服':'**服[ふく]**を**着[き]**る','下樓梯':'**階段[かいだん]**を**下[お]**りる','出貨':'**出荷[しゅっか]**','準備上班':'**仕事[しごと]**に**行[い]**く**準備[じゅんび]**をする','每天學日文':'**毎日[まいにち]**、**日本語[にほんご]**を**勉強[べんきょう]**する'};
 function lookup(){const s=$('zh').value.trim();if(dict[s]){$('text').value=dict[s];$('lookupstatus').textContent='已轉換';render()}else{$('lookupstatus').textContent='尚無此詞。請使用 ChatGPT 翻譯後貼入日文欄。'}}$('lookup').onclick=lookup;$('zh').onkeydown=e=>{if(e.key==='Enter')lookup()};
+
+
+let clipReading=false;
+function clipStatus(s){$('clipStatus').textContent=s;}
+function clipSync(){$('clipPrint').disabled=!ready||busy||clipReading;$('clipFallback').disabled=!ready||busy||clipReading;}
+function openPasteFallback(){const f=$('clipFallback');f.hidden=false;f.value='';clipStatus('Bluefy 無法直接讀取剪貼簿。請長按下方欄位，選擇貼上；驗證成功才會列印。');}
+async function printClipboard(raw){
+ if(!ready||busy){clipStatus('印表機未連線或正在列印，未送出。');return;}
+ const m=String(raw).trim().match(/^JP-LABEL\/1\r?\n(30|50|auto)\r?\n([\s\S]{1,500})$/);
+ if(!m){clipStatus('剪貼簿不是有效的 ChatGPT 標籤。請重新複製標籤。');return;}
+ if(m[1]!=='auto'&&m[1]!==$('size').value){clipStatus('標籤尺寸與目前紙張設定不同，未列印。請核對紙卷。');return;}
+ $('text').value=m[2];render();
+ if(!valid){clipStatus('標籤內容太長或空白，未列印。');return;}
+ $('clipFallback').hidden=true;
+ clipStatus('正在列印剪貼簿中的標籤…');
+ await $('print').onclick();
+ clipStatus($('status').textContent==='印表機回報完成'?'列印完成。':'結果未確認，請檢查是否出紙，不要直接重印。');
+}
+$('clipPrint').onclick=async()=>{
+ if(!ready||busy||clipReading)return;
+ if(typeof navigator.clipboard?.readText!=='function'){openPasteFallback();return;}
+ clipReading=true;clipSync();
+ try{const s=await navigator.clipboard.readText();await printClipboard(s);}
+ catch(e){openPasteFallback();}
+ finally{clipReading=false;clipSync();}
+};
+$('clipFallback').addEventListener('paste',e=>{
+ if(!ready||busy||clipReading)return;
+ const s=e.clipboardData?.getData('text/plain');
+ if(s){e.preventDefault();$('clipFallback').value='';printClipboard(s);}
+});
+$('clipFallback').addEventListener('input',()=>{const f=$('clipFallback');if(f.value.startsWith('JP-LABEL/1')&&!busy&&ready){const s=f.value;f.value='';printClipboard(s);}});
 
 const REQUEST='jp-label:relay:request:v1', ACK='jp-label:relay:ack:v1:';
 let currentJob='', relayTimer;
