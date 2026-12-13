@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>日本語瞬印｜開啟列印</title><style>body{font:17px -apple-system,BlinkMacSystemFont,sans-serif;background:#f5f5f7;color:#171717;margin:0;padding:24px}main{max-width:480px;margin:auto}section{background:white;border-radius:18px;padding:20px;margin:16px 0}button,a.button{display:block;width:100%;box-sizing:border-box;background:#222;color:white;border:0;border-radius:12px;padding:16px;text-align:center;font:inherit;text-decoration:none;margin:12px 0}button.secondary{background:#e8e8ed;color:#222}p{line-height:1.6}#sample{font-size:26px;overflow-wrap:anywhere;text-align:center;line-height:2.2}ruby rt{font-size:.5em}small{color:#666}textarea{box-sizing:border-box;width:100%;font:14px monospace}</style></head><body><main><h1>日本語瞬印</h1><section><div id="sample"></div><p id="status" role="status"></p><a id="open" class="button">在 Bluefy 開啟標籤</a><button class="secondary" id="copy">複製列印網址</button><textarea id="url" readonly rows="3" hidden></textarea><small>先確認目前裝入的紙張尺寸。首次開啟仍須連接印表機，並按列印；此頁不會自動出紙。</small></section></main><script>
+'use strict';
+const $=id=>document.getElementById(id);
+const params=new URLSearchParams(location.hash.slice(1));
+const raw=params.get('text')||'';
+const size=params.get('size');
+const valid=raw.trim().length>0&&raw.length<=500;
+const target=new URL('./',location.href);
+const out=new URLSearchParams();
+if(valid)out.set('text',raw);
+if(size==='30'||size==='50')out.set('size',size);
+target.hash=out.toString();
+const deep='bluefy://open?url='+encodeURIComponent(target.href);
+$('open').href=deep;
+$('url').value=target.href;
+if(!valid){$('status').textContent='缺少標籤內容，請回到 ChatGPT 取得列印連結。';$('open').removeAttribute('href');$('copy').disabled=true;}
+else{
+let bold=false;
+for(const token of raw.match(/\*\*|[\u3400-\u9fff々〆ヶ]+\[[^\]\n]+\]|[\s\S]/gu)||[]){
+if(token==='**'){bold=!bold;continue;}
+const m=token.match(/^([\u3400-\u9fff々〆ヶ]+)\[([^\]\n]+)\]$/u);
+const wrap=document.createElement(bold?'strong':'span');
+if(m){const ruby=document.createElement('ruby');ruby.append(document.createTextNode(m[1]));const rt=document.createElement('rt');rt.textContent=m[2];ruby.append(rt);wrap.append(ruby);}
+else{wrap.textContent=token;}
+$('sample').append(wrap);
+}
+$('status').textContent=size==='50'?'15 × 50 mm':size==='30'?'12 × 30 mm':'沿用列印頁的紙張設定';
+}
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(target.href);$('status').textContent='已複製，請貼到 Bluefy 的網址列。';}catch{$('url').hidden=false;$('url').select();$('status').textContent='請手動複製網址。';}};
+</script></body></html>
