@@ -1,0 +1,184 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>日本語瞬印</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5f7;color:#171717;font:17px -apple-system,BlinkMacSystemFont,sans-serif}main{max-width:540px;margin:auto;padding:24px 18px}h1{font-size:27px;margin:0 0 8px}p{line-height:1.5;color:#555;font-size:14px}button,select,textarea,input{font:inherit;border:1px solid #d2d2d7;border-radius:12px;padding:12px;background:white;color:#171717}button{cursor:pointer}button:disabled{opacity:.4}button.primary{background:#222;color:white;border:0;font-weight:600;width:100%;padding:18px}textarea,input{width:100%;margin:8px 0}textarea{resize:vertical}section{background:white;padding:16px;border-radius:18px;margin:16px 0}canvas{width:100%;height:auto;image-rendering:pixelated;display:block;margin:10px auto;border:1px solid #ddd;background:white}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1}#status{font-size:14px;overflow-wrap:anywhere}pre{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}label{font-size:14px;color:#666}summary{font-size:14px;cursor:pointer}small{color:#666;display:block;line-height:1.5}</style>
+<main><h1>日本語瞬印 <small style="display:inline;font-size:12px">v0.6 library test</small></h1><p id="status" role="status">未連線</p><div class="row"><button id="connect">連接 D110_M</button><button id="disconnect" disabled>中斷</button></div>
+<section><button class="primary" id="clipPrint" disabled>貼上 ChatGPT 標籤並列印</button><small id="clipStatus" role="status">在 ChatGPT 按複製標籤，切回本分頁，再按上方按鈕。不必開新分頁。</small><textarea id="clipFallback" rows="2" placeholder="長按這裡貼上標籤資料" hidden></textarea><button id="clipSubmit" hidden>確認貼上資料</button></section><section><label style="display:flex;align-items:center;gap:8px"><input id="autoRelay" type="checkbox" style="width:auto;margin:0"> 收到 ChatGPT 標籤時直接列印（本分頁）</label><small id="relayStatus" role="status">保留已連線分頁；跨分頁轉送為測試功能，預設不自動出紙。</small></section><section><label for="size">目前裝入的標籤紙</label><select id="size" style="width:100%;margin-top:8px"><option value="30">12 × 30 mm</option><option value="50">15 × 50 mm（印字高 12 mm）</option></select><label for="text">日文（可貼上 AI 產生的格式）</label><textarea id="text" rows="2">**歯[は]**を**磨[みが]**く</textarea><small>漢字[振假名]；**重點** 加粗。剪貼簿可直接接受單行標註日文；普通日文先預覽。</small><canvas id="preview" width="240" height="96"></canvas><small id="note"></small><button class="primary" id="print" disabled>列印一張</button></section>
+<section><label for="zh">中文快速測試（內建少量詞彙，非 AI）</label><input id="zh" placeholder="刷牙、洗臉、穿褲子…"><button id="lookup">轉換</button><small id="lookupstatus"></small></section><section><h2 style="font-size:20px;margin:0 0 8px">貼紙庫</h2><small id="libraryCount"></small><small id="libraryStatus" role="status"></small><div id="libraryList" style="max-height:200px;overflow:auto"></div><div class="row"><button id="librarySync">重試同步</button><button id="libraryExport">匯出本機紀錄</button></div><textarea id="libraryExportText" rows="5" readonly hidden></textarea><details><summary>連結私人 Google Sheets</summary><input id="libraryUrl" type="url" placeholder="Apps Script /exec 網址"><input id="libraryToken" type="password" autocomplete="off" placeholder="私人寫入金鑰（勿公開）"><button id="librarySave">儲存連結並同步</button><small>完成回報才記錄；尚未同步的資料存在本瀏覽器。金鑰僅存在本機，不放入 GitHub。清除網站資料前請先同步或匯出。</small></details></section><details><summary>進階設定／診斷</summary><p>列印協定 <select id="task"><option value="auto">自動偵測</option><option>D110M_V4</option><option>D110</option></select></p><p>方向 <select id="direction"><option value="left">left</option><option value="right">right</option></select></p><pre id="log"></pre><small>程式庫：NiimBlueLib 0.49.0（MIT）。不會上傳詞彙，首次需網路載入程式庫。</small></details></main>
+<script src="https://cdn.jsdelivr.net/npm/@mmote/niimbluelib@0.49.0/dist/umd/niimbluelib.min.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),cv=$('preview'),ctx=cv.getContext('2d');let client,device,busy=false,ready=false,valid=false;
+const service='e7810a71-73ae-499d-8c15-faa9aef0c3f2';
+const lib=()=>window.niimbluelib;
+function log(s){$('log').textContent+=String(s)+'\n';$('log').scrollTop=$('log').scrollHeight;}
+function state(s){$('status').textContent=s;log(s);}
+function sync(){$('connect').disabled=busy||ready;$('disconnect').disabled=busy||!device;$('print').disabled=busy||!ready||!valid;$('size').disabled=busy;$('text').disabled=busy;clipSync();}
+const font='"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif';
+function parse(s){let out=[],bold=false;for(let i=0;i<s.length;){if(s.slice(i,i+2)==='**'){bold=!bold;i+=2;continue;}if(s[i]==='\n'){out.push({br:true});i++;continue;}let m=s.slice(i).match(/^([\u3400-\u9fff々〆ヶ]+)\[([^\]\n]+)\]/u);if(m){out.push({t:m[1],r:m[2],b:bold});i+=m[0].length;continue;}let ch=String.fromCodePoint(s.codePointAt(i));out.push({t:ch,r:'',b:bold});i+=ch.length;}return out;}
+function width(t,f,b){ctx.font=`${b?700:400} ${f}px ${font}`;return ctx.measureText(t).width;}
+function metrics(u,f){let r=Math.max(10,Math.round(f*.42));return Math.ceil(Math.max(width(u.t,f,u.b),width(u.r,r,false)))+1;}
+function layout(items,f){const lines=[[]];let w=0;for(const u of items){if(u.br){lines.push([]);w=0;continue;}const n=metrics(u,f);if(n>cv.width-12)return null;if(w+n>cv.width-12&&lines.at(-1).length){lines.push([]);w=0;}lines.at(-1).push({...u,w:n});w+=n;}if(lines.length>2)return null;const h=f+Math.max(10,Math.round(f*.42))+5;if(lines.length*h>cv.height-8)return null;return {lines,h,f};}
+function render(){cv.width=Number($('size').value)*8;cv.height=96;ctx.fillStyle='white';ctx.fillRect(0,0,cv.width,cv.height);const items=parse($('text').value.trim());let l=null;for(let f=52;f>=20;f--){l=layout(items,f);if(l)break;}valid=!!l&&items.some(x=>x.t);if(valid){ctx.fillStyle='black';ctx.textAlign='center';ctx.textBaseline='middle';let y=(cv.height-l.h*l.lines.length)/2;for(const line of l.lines){let x=(cv.width-line.reduce((s,u)=>s+u.w,0))/2;let r=Math.max(10,Math.round(l.f*.42));for(const u of line){const center=x+u.w/2;if(u.r){ctx.font=`400 ${r}px ${font}`;ctx.fillText(u.r,center,y+r/2);}ctx.font=`${u.b?700:400} ${l.f}px ${font}`;ctx.fillText(u.t,center,y+r+3+l.f/2);x+=u.w;}y+=l.h;} // Threshold to a true one-bit black/white canvas.
+let im=ctx.getImageData(0,0,cv.width,cv.height);for(let i=0;i<im.data.length;i+=4){let v=im.data[i]<175?0:255;im.data[i]=im.data[i+1]=im.data[i+2]=v;im.data[i+3]=255;}ctx.putImageData(im,0,0);$('note').textContent=`${cv.width} × 96 dots · ${l.lines.length} 行`; }else{$('note').textContent='文字空白或太長，請縮短／分成多張。';}sync();}
+$('text').addEventListener('input',render);$('size').addEventListener('change',()=>{try{localStorage.setItem('size',$('size').value)}catch{}render()});try{const s=localStorage.getItem('size');if(['30','50'].includes(s))$('size').value=s;}catch{}
+async function connect(){if(busy)return;if(!lib()){state('列印程式庫未載入，請確認網路或重新整理。');return;}if(!navigator.bluetooth?.requestDevice){state('此瀏覽器無法使用 Web Bluetooth；請在 Bluefy 的 HTTPS 網頁中開啟。');return;}busy=true;sync();try{state('請選擇 D110_M（無過濾掃描）');device=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[service]});if(!/^D110[_-]?M/i.test(device.name||''))throw Error('選到的不是 D110_M，請重新選擇。');client=new (lib().NiimbotBluetoothClient)();client.on('disconnect',()=>{ready=false;state('印表機已中斷');sync()});client.on('printprogress',e=>state(`列印中 ${e.pagePrintProgress??0}%`));state('連線及辨識列印協定…');let result=await client.connect({authorizedDevice:device});ready=client.isConnected();if(!ready)throw Error('印表機未完成連線');state('已連線：'+device.name+' · '+(client.getPrintTaskType()||'協定未辨識'));log(JSON.stringify(result));}catch(e){ready=false;state('連線失敗：'+(e.message||e));try{await client?.disconnect();device?.gatt?.disconnect()}catch{}device=null;client=null;}finally{busy=false;sync()}}
+$('connect').onclick=connect;$('disconnect').onclick=async()=>{busy=true;sync();try{await client?.disconnect();device?.gatt?.disconnect();}catch(e){log(e)}finally{device=null;client=null;ready=false;busy=false;state('已中斷');sync()}};
+$('print').onclick=async()=>{if(!ready||busy||!valid)return;const printedSnapshot={label:$('text').value.trim(),size:$('size').value};busy=true;sync();let task;try{let name=$('task').value==='auto'?client.getPrintTaskType():$('task').value;if(!name)throw Error('未辨識列印協定。進階設定可選 D110M_V4，僅適用 protocol 4。');const L=lib(),color=L.PageColorType.SingleColor;let encoded=L.ImageEncoder.encodeCanvas(cv,color,$('direction').value);task=client.protocol.newPrintTask(name,{totalPages:1,statusPollIntervalMs:100,statusTimeoutMs:12000,pageColor:color,density:3});state('傳送一張標籤…');await task.printInit();await task.printPage(encoded,1);await task.waitForPageFinished();await task.waitForFinished();state('印表機回報完成');recordCompletedLabel(printedSnapshot);}catch(e){state('列印未確認：'+(e.message||e)+'。請先查看是否已出紙，避免重印。');}finally{if(task){try{await task.printEnd()}catch(e){log('結束列印：'+e)}}busy=false;sync()}};
+const dict={'刷牙':'**歯[は]**を**磨[みが]**く','洗臉':'**顔[かお]**を**洗[あら]**う','穿褲子':'ズボンを**履[は]**く','戴眼鏡':'メガネをかける','吹頭髮':'**髪[かみ]**を**乾[かわ]**かす','穿衣服':'**服[ふく]**を**着[き]**る','下樓梯':'**階段[かいだん]**を**下[お]**りる','出貨':'**出荷[しゅっか]**','準備上班':'**仕事[しごと]**に**行[い]**く**準備[じゅんび]**をする','每天學日文':'**毎日[まいにち]**、**日本語[にほんご]**を**勉強[べんきょう]**する'};
+function lookup(){const s=$('zh').value.trim();if(dict[s]){$('text').value=dict[s];$('lookupstatus').textContent='已轉換';render()}else{$('lookupstatus').textContent='尚無此詞。請使用 ChatGPT 翻譯後貼入日文欄。'}}$('lookup').onclick=lookup;$('zh').onkeydown=e=>{if(e.key==='Enter')lookup()};
+
+
+let clipReading=false;
+function clipStatus(s){$('clipStatus').textContent=s;}
+function clipSync(){$('clipPrint').disabled=!ready||busy||clipReading;$('clipFallback').disabled=!ready||busy||clipReading;$('clipSubmit').disabled=!ready||busy||clipReading;}
+function openPasteFallback(){const f=$('clipFallback');f.hidden=false;$('clipSubmit').hidden=false;f.value='';clipStatus('Bluefy 無法直接讀取剪貼簿。請長按下方欄位貼上；必要時按確認。');}
+function decodeClipboard(raw){
+ const s=String(raw).replace(/\r\n/g,'\n').trim();
+ const m=s.match(/^JP-LABEL\/1\n(30|50|auto)\n([\s\S]{1,500})$/);
+ if(m)return {size:m[1],text:m[2],previewOnly:false};
+ if(!s||s.length>80||s.includes('\n')||!/[ぁ-ゖァ-ヺ\u3400-\u9fff]/u.test(s))return null;
+ const clean=s.replace(/\*\*|[\u3400-\u9fff々〆ヶ]+\[[ぁ-ゖァ-ヺー]+\]/gu,'');
+ if(/[*\[\]\/\\:<>]/u.test(clean)||!/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々〆ヶ０-９0-9、。！？・「」『』（）()　 \t]*$/u.test(clean))return null;
+ if((s.match(/\*\*/g)||[]).length%2!==0)return null;
+ const marked=/\*\*|[\u3400-\u9fff々〆ヶ]+\[[ぁ-ゖァ-ヺー]+\]/u.test(s);
+ return {size:'auto',text:s,previewOnly:!marked};
+}
+async function printClipboard(raw){
+ if(!ready||busy){clipStatus('印表機未連線或正在列印，未送出。');return;}
+ const m=decodeClipboard(raw);
+ if(!m){clipStatus('請複製 JP-LABEL/1 標籤或單行日文標籤；未列印。');return;}
+ if(m.size!=='auto'&&m.size!==$('size').value){clipStatus('標籤尺寸與目前紙張設定不同，未列印。請核對紙卷。');return;}
+ $('text').value=m.text;render();
+ if(m.previewOnly){$('clipFallback').hidden=true;$('clipSubmit').hidden=true;clipStatus('已載入普通日文，請核對預覽後按「列印一張」。');return;}
+ if(!valid){clipStatus('標籤內容太長或空白，未列印。');return;}
+ $('clipFallback').hidden=true;$('clipSubmit').hidden=true;
+ clipStatus('正在列印剪貼簿中的標籤…');
+ await $('print').onclick();
+ clipStatus($('status').textContent==='印表機回報完成'?'列印完成。':'結果未確認，請檢查是否出紙，不要直接重印。');
+}
+$('clipPrint').onclick=async()=>{
+ if(!ready||busy||clipReading)return;
+ if(typeof navigator.clipboard?.readText!=='function'){openPasteFallback();return;}
+ clipReading=true;clipSync();
+ try{const s=await navigator.clipboard.readText();await printClipboard(s);}
+ catch(e){openPasteFallback();}
+ finally{clipReading=false;clipSync();}
+};
+$('clipFallback').addEventListener('paste',e=>{
+ if(!ready||busy||clipReading)return;
+ const s=e.clipboardData?.getData('text/plain');
+ if(s){e.preventDefault();$('clipFallback').value='';printClipboard(s);}
+});
+$('clipSubmit').onclick=()=>{if(!busy&&ready&&!clipReading){const f=$('clipFallback');printClipboard(f.value);}};
+
+const REQUEST='jp-label:relay:request:v1', ACK='jp-label:relay:ack:v1:';
+let currentJob='', relayTimer;
+const relayStatus=s=>{$('relayStatus').textContent=s;};
+function readAck(id){try{return JSON.parse(localStorage.getItem(ACK+id)||'null')}catch{return null}}
+function showAck(a){if(!a)return;clearTimeout(relayTimer);relayStatus(a.message);}
+function ack(id,status,message){const a={id,status,message,at:Date.now()};localStorage.setItem(ACK+id,JSON.stringify(a));if(currentJob===id)showAck(a);}
+function validJob(j){return j&&/^[a-zA-Z0-9-]{8,80}$/.test(j.id)&&typeof j.text==='string'&&j.text.trim()&&j.text.length<=500&&(!j.size||['30','50'].includes(j.size))&&Number.isFinite(j.at)&&Date.now()-j.at<15000&&Date.now()-j.at>=-1000;}
+async function receive(j){
+ if(!ready||busy||!validJob(j)||readAck(j.id))return;
+ try{
+  if(j.size&&j.size!==$('size').value){ack(j.id,'size','已連線分頁的紙張尺寸不同；請先核對實際紙卷，未列印。');return;}
+  // Claim before any print; the same job must never be automatically repeated.
+  ack(j.id,'claimed','已由連線分頁接收，正在準備標籤。');
+  $('text').value=j.text;render();
+  if(!valid){ack(j.id,'invalid','已收到，但文字太長或空白，未列印。');return;}
+  if(!$('autoRelay').checked){ack(j.id,'loaded','已送到原本的連線分頁，切回該分頁按列印即可。');relayStatus('已收到 ChatGPT 標籤，請按列印。');return;}
+  ack(j.id,'printing','原連線分頁正在列印，請勿重複操作。');
+  await $('print').onclick();
+  const ok=$('status').textContent==='印表機回報完成';
+  ack(j.id,ok?'done':'uncertain',ok?'原分頁已回報列印完成。':'列印結果未確認，請檢查印表機，不要直接重印。');
+  relayStatus(ok?'已列印收到的標籤。':'列印結果未確認，請查看出紙。');
+ }catch(e){relayStatus('跨分頁轉送未完成：'+(e.message||e));}
+}
+function sendRelay(j){
+ currentJob=j.id;
+ const known=readAck(j.id);if(known){showAck(known);return;}
+ try{
+  relayStatus('嘗試轉送至原本已連線的分頁…');
+  localStorage.setItem(REQUEST,JSON.stringify(j));
+  clearTimeout(relayTimer);
+  relayTimer=setTimeout(()=>{const a=readAck(j.id);if(a)showAck(a);else relayStatus('未收到連線分頁回覆。請先切回原分頁確認；勿重複列印。若無舊連線，可在此頁手動連線。');},15500);
+ }catch(e){relayStatus('此瀏覽器無法跨分頁轉送；請保留原分頁並手動貼上日文內容。');}
+}
+window.addEventListener('storage',e=>{
+ if(e.key===REQUEST&&e.newValue){try{receive(JSON.parse(e.newValue))}catch{}}
+ if(currentJob&&e.key===ACK+currentJob&&e.newValue){try{showAck(JSON.parse(e.newValue))}catch{}}
+});
+function fromHash(){
+ try{
+  const q=new URLSearchParams(location.hash.slice(1)),text=q.get('text'),size=q.get('size'),id=q.get('job');
+  const j={id,text,size:['30','50'].includes(size)?size:null,at:Date.now()};
+  if(q.get('relay')==='1'&&validJob(j)&&ready){receive(j);return;}
+  if(text!==null)$('text').value=text;
+  if(['30','50'].includes(size))$('size').value=size;
+  render();
+  if(q.get('relay')==='1'&&validJob(j))sendRelay(j);
+ }catch(e){log(e)}
+}
+
+const LIB_PREFIX='jp-label:printed:v1:',LIB_CONFIG='jp-label:library-config:v1';
+let libraryBusy=false;
+function libraryStatus(s){$('libraryStatus').textContent=s;}
+function libraryConfig(){try{return JSON.parse(localStorage.getItem(LIB_CONFIG)||'{}')}catch{return {}}}
+function libraryRows(){
+ const a=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith(LIB_PREFIX)){try{const x=JSON.parse(localStorage.getItem(k));if(x?.id&&x?.result==='printer_reported_complete')a.push(x)}catch{}}}
+ return a.sort((a,b)=>b.at.localeCompare(a.at));
+}
+function drawLibrary(){
+ try{
+ const a=libraryRows(),pending=a.filter(x=>!x.synced).length;
+ $('libraryCount').textContent=a.length+' 筆印表機完成回報 · '+pending+' 筆待雲端確認';
+ const list=$('libraryList');list.replaceChildren();
+ for(const x of a.slice(0,30)){const p=document.createElement('p');p.style.margin='8px 0';p.textContent=new Date(x.at).toLocaleString()+' ｜ '+x.label+' ｜ '+x.size+' mm ｜ '+(x.synced?'已同步':'待同步');list.append(p);}
+ }catch(e){libraryStatus('無法讀取本機紀錄：'+e.message)}
+}
+function recordCompletedLabel(snapshot){
+ try{
+ const id=globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
+ const event={id,at:new Date().toISOString(),label:snapshot.label,size:snapshot.size,result:'printer_reported_complete',synced:false};
+ localStorage.setItem(LIB_PREFIX+id,JSON.stringify(event));
+ drawLibrary();libraryStatus('已保存本機列印紀錄。');void syncLibrary();
+ }catch(e){libraryStatus('列印完成，但貼紙庫保存失敗：'+e.message);}
+}
+async function syncLibrary(){
+ if(libraryBusy)return;
+ const c=libraryConfig();if(!c.url||!c.token){libraryStatus('尚未連結私人貼紙庫；紀錄保留本機。');return;}
+ libraryBusy=true;
+ try{
+ const rows=libraryRows().filter(x=>!x.synced).reverse();
+ for(const x of rows){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+ let data;
+ try{
+ const res=await fetch(c.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({token:c.token,event:{id:x.id,at:x.at,label:x.label,size:x.size,result:x.result}}),signal:controller.signal,redirect:'follow',credentials:'omit'});
+ if(!res.ok)throw Error('HTTP '+res.status);data=await res.json();
+ }finally{clearTimeout(timer)}
+ if(!data?.ok||data.id!==x.id)throw Error('未收到資料庫確認');
+ localStorage.setItem(LIB_PREFIX+x.id,JSON.stringify({...x,synced:true}));drawLibrary();
+ }
+ libraryStatus('雲端同步完成：'+rows.length+' 筆。');
+ }catch(e){libraryStatus('雲端同步未確認，紀錄保留本機，可重試。');}
+ finally{libraryBusy=false;drawLibrary()}
+}
+function initLibrary(){
+ const c=libraryConfig();$('libraryUrl').value=c.url||'';
+ $('librarySave').onclick=()=>{
+ try{
+ const url=$('libraryUrl').value.trim(),token=$('libraryToken').value.trim()||(libraryConfig().url===url?libraryConfig().token:'');
+ if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)||!token){libraryStatus('請輸入有效的 Apps Script /exec 網址與私人寫入金鑰。');return}
+ localStorage.setItem(LIB_CONFIG,JSON.stringify({url,token}));$('libraryToken').value='';void syncLibrary();
+ }catch(e){libraryStatus('無法儲存設定：'+e.message)}
+ };
+ $('librarySync').onclick=()=>void syncLibrary();
+ $('libraryExport').onclick=()=>{try{const t=$('libraryExportText');t.hidden=false;t.value=JSON.stringify(libraryRows(),null,2);t.focus();t.select();}catch(e){libraryStatus('匯出失敗：'+e.message)}};
+ window.addEventListener('online',()=>void syncLibrary());
+ window.addEventListener('storage',e=>{if(e.key?.startsWith(LIB_PREFIX))drawLibrary();});
+ drawLibrary();if(c.url&&c.token)void syncLibrary();
+}
+
+initLibrary();
+window.addEventListener('hashchange',fromHash);fromHash();if(!lib())state('程式庫尚未載入，仍可使用排版預覽。');
+</script></html>
